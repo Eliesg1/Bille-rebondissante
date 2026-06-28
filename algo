@@ -1,0 +1,297 @@
+import numpy as np
+import math as mt
+import matplotlib.pyplot as plt
+
+# Parametres physiques
+g = 9.8                 # acceleration de la pesanteur (m/s^2)
+amp = 1e-3               # amplitude du mouvement du plateau (m)
+freq_hz = 27.0           # frequence d'excitation du plateau (Hz) - choisie en regime chaotique
+pul = freq_hz * 2 * mt.pi  # pulsation correspondante (rad/s)
+mu = 0.53                # coefficient de restitution (amortissement au choc)
+
+# Parametres numeriques
+eps = 1e-5               # precision de la dichotomie pour les sections 4 et 6
+N = 100                  # nombre de pas par periode d'oscillation du plateau
+dt = 1 / (N * pul)       # pas de temps de la recherche grossiere de choc
+
+plt.rcParams["figure.facecolor"] = "white"
+plt.rcParams["axes.grid"] = True
+plt.rcParams["grid.alpha"] = 0.3
+
+
+def pos_p(t):
+    # Position verticale du plateau a l'instant t
+    return amp * np.sin(pul * t)
+
+def vit_p(t):
+    # Vitesse verticale du plateau a l'instant t
+    return amp * pul * np.cos(pul * t)
+
+def pos_b(t, t_in, v, h):
+    # Position de la bille en chute libre, partie de (t_in, h) avec vitesse v
+    return -0.5 * g * (t - t_in)**2 + v * (t - t_in) + h
+
+def vit_b(t, t_in, v):
+    # Vitesse de la bille en chute libre a l'instant t
+    return -g * (t - t_in) + v
+
+def diff(t, t_in, v, h):
+    # Ecart bille moins plateau (s'annule au moment du choc)
+    return pos_b(t, t_in, v, h) - pos_p(t)
+
+def tf_vit(t_c, v_avant):
+    # Vitesse de la bille juste apres le choc, amortie par le coefficient mu
+    return -mu * (v_avant - vit_p(t_c)) + vit_p(t_c)
+
+
+def dichotomie(b_inf, b_sup, prec, t_in, v, h):
+    # Affine l'instant du choc par dichotomie sur la fonction diff
+    if diff(b_inf, t_in, v, h) * diff(b_sup, t_in, v, h) > 0:
+        raise ValueError("Pas de changement de signe dans l'encadrement fourni.")
+    delta = abs(b_inf - b_sup)
+    mil = (b_inf + b_sup) / 2
+    while delta > prec:
+        mil = (b_inf + b_sup) / 2
+        if diff(b_inf, t_in, v, h) * diff(mil, t_in, v, h) > 0:
+            b_inf = mil
+        else:
+            b_sup = mil
+        delta = abs(b_inf - b_sup)
+    # Ajustement fin pour garantir qu'on reste du bon cote du choc
+    while diff(mil, t_in, v, h) < 0:
+        mil = (b_inf + b_sup) / 2
+        if diff(b_inf, t_in, v, h) * diff(mil, t_in, v, h) > 0:
+            b_inf = mil
+        else:
+            b_sup = mil
+    return mil
+
+
+def recontact(t_decol, v_decol, h_decol, t_fin):
+    # Cherche le prochain instant de choc apres un decollage en (t_decol, v_decol, h_decol)
+    t = t_decol
+
+def simuler(h0, t_fin, nbmax_chocs=300):
+    # Simule la trajectoire de la bille et retourne les instants/positions de chaque choc
+    t_atterri = np.zeros(1)
+    t_decol = np.zeros(1)
+    v_decol = np.zeros(1)
+    pos_decol = np.zeros(1)
+    pos_decol[0] = h0
+
+    k = 0
+    t_att = 0
+    while t_att < t_fin and k < nbmax_chocs:
+        t_att, v_avant_choc, x_att = recontact(t_decol[k], v_decol[k], pos_decol[k], t_fin)
+
+        if t_att - t_atterri[k] < 1e-2:
+            # collage au plateau : on attend le decollage force
+            t_decol[k] = temps_decollage(t_att, t_fin)
+            v_decol[k] = vit_p(t_decol[k])
+            pos_decol[k] = pos_p(t_decol[k])
+        else:
+            v_apres_choc = tf_vit(t_att, v_avant_choc)
+            t_atterri = np.append(t_atterri, t_att)
+            t_decol = np.append(t_decol, t_att)
+            v_decol = np.append(v_decol, v_apres_choc)
+            pos_decol = np.append(pos_decol, x_att)
+            k += 1
+
+    return t_atterri, t_decol, v_decol, pos_decol
+
+
+def trajectoire_bille(t_atterri, t_decol, v_decol, pos_decol, n_points):
+    # Reconstruit la trajectoire continue de la bille a partir des instants de choc
+    t_final = t_atterri[-1]
+    temps = np.linspace(0, t_final, n_points)
+    xb = np.zeros(n_points)
+    i = 0
+    for q in range(n_points):
+        if i + 1 < len(t_atterri) and temps[q] > t_atterri[i + 1]:
+            i += 1
+        if temps[q] < t_decol[i]:
+            xb[q] = pos_p(temps[q])   # collee au plateau
+        else:
+            xb[q] = pos_b(temps[q], t_decol[i], v_decol[i], pos_decol[i])
+    return temps, xb
+
+# Simulation de référence
+h0 = 3e-3            # hauteur initiale de lâcher (m)
+T_FIN = 1.5          # durée totale simulée (s)
+
+t_atterri, t_decol, v_decol, pos_decol = simuler(h0, T_FIN)
+print(f"Nombre de chocs simulés : {len(t_atterri) - 1}")
+
+temps, traj = trajectoire_bille(t_atterri, t_decol, v_decol, pos_decol, 4000)
+
+fig, axes = plt.subplots(1, 2, figsize=(13, 4.5))
+
+axes[0].plot(temps, pos_p(temps), color="#888888", linewidth=1, label="plateau")
+axes[0].plot(temps, traj, color="#1f77b4", linewidth=1.2, label="bille")
+axes[0].set_xlabel("Temps (s)")
+axes[0].set_ylabel("Position verticale (m)")
+axes[0].set_title("Trajectoire de la bille")
+axes[0].legend()
+
+# Espace des phases : vitesse de la bille au moment de chaque choc, vs position du choc
+vitesses_chocs = v_decol[1:]
+positions_chocs = pos_decol[1:]
+axes[1].scatter(positions_chocs, vitesses_chocs, s=10, color="#d62728", alpha=0.7)
+axes[1].set_xlabel("Position au choc (m)")
+axes[1].set_ylabel("Vitesse après choc (m/s)")
+axes[1].set_title("Espace des phases aux instants de choc")
+
+plt.tight_layout()
+plt.show()
+
+
+eps_fin = 1e-13
+epsilon_ci = 1e-8
+
+def dichotomie_fin(b_inf, b_sup, prec, t_in, v, h):
+    delta = abs(b_inf - b_sup)
+    mil = (b_inf + b_sup) / 2
+    while delta > prec:
+        mil = (b_inf + b_sup) / 2
+        if diff(b_inf, t_in, v, h) * diff(mil, t_in, v, h) > 0:
+            b_inf = mil
+        else:
+            b_sup = mil
+        delta = abs(b_inf - b_sup)
+    while diff(mil, t_in, v, h) < 0:
+        mil = (b_inf + b_sup) / 2
+        if diff(b_inf, t_in, v, h) * diff(mil, t_in, v, h) > 0:
+            b_inf = mil
+        else:
+            b_sup = mil
+    return mil
+
+def recontact_fin(t_decol, v_decol, h_decol, t_fin):
+    t = t_decol
+    n = 0
+    while t < t_fin and pos_b(t, t_decol, v_decol, h_decol) >= pos_p(t):
+        t += dt
+        n += 1
+    if t < t_fin and n == 0:
+        raise ValueError("La bille rebondit deja sous le plateau a l'instant initial.")
+    if t > t_fin:
+        return t, vit_b(t, t_decol, v_decol), pos_b(t, t_decol, v_decol, h_decol)
+    t_choc = dichotomie_fin(t - dt, t, eps_fin, t_decol, v_decol, h_decol)
+    return t_choc, vit_b(t_choc, t_decol, v_decol), pos_b(t_choc, t_decol, v_decol, h_decol)
+
+def simuler_fin(h0, t_fin, nbmax_chocs=300):
+    t_atterri = np.zeros(1)
+    t_decol = np.zeros(1)
+    v_decol = np.zeros(1)
+    pos_decol = np.zeros(1)
+    pos_decol[0] = h0
+    k = 0
+    t_att = 0
+    while t_att < t_fin and k < nbmax_chocs:
+        t_att, v_avant_choc, x_att = recontact_fin(t_decol[k], v_decol[k], pos_decol[k], t_fin)
+        if t_att - t_atterri[k] < 1e-2:
+            t_decol[k] = temps_decollage(t_att, t_fin)
+            v_decol[k] = vit_p(t_decol[k])
+            pos_decol[k] = pos_p(t_decol[k])
+        else:
+            v_apres_choc = tf_vit(t_att, v_avant_choc)
+            t_atterri = np.append(t_atterri, t_att)
+            t_decol = np.append(t_decol, t_att)
+            v_decol = np.append(v_decol, v_apres_choc)
+            pos_decol = np.append(pos_decol, x_att)
+            k += 1
+    return t_atterri, t_decol, v_decol, pos_decol
+
+
+t1, td1, v1, p1 = simuler_fin(h0, T_FIN)
+t2, td2, v2, p2 = simuler_fin(h0 + epsilon_ci, T_FIN)
+
+n_commun = min(len(t1), len(t2))
+ecarts = np.abs(t1[:n_commun] - t2[:n_commun])
+ecarts_valides = np.where(ecarts > 1e-15, ecarts, np.nan)
+
+plt.figure(figsize=(8, 4.5))
+plt.semilogy(range(n_commun), ecarts_valides, marker="o", markersize=5, color="#9467bd")
+plt.xlabel("Numero du choc")
+plt.ylabel("Ecart sur l'instant de choc (s, echelle log)")
+plt.title(f"Divergence de deux trajectoires separees de {epsilon_ci:.0e} m au depart")
+plt.tight_layout()
+plt.show()
+
+print(f"Nombre de chocs (bille 1 / bille 2) : {len(t1)-1} / {len(t2)-1}")
+print("Ecarts sur les premiers chocs :", [f"{e:.2e}" for e in ecarts[:8]])
+
+frequences_hz = np.linspace(15, 35, 60)
+bif_freq = []
+bif_vitesse = []
+
+for f_hz in frequences_hz:
+    pul_test = 2 * mt.pi * f_hz
+    dt_test = 1 / (N * pul_test)
+
+    # redéfinitions locales utilisant pul_test au lieu de pul global
+    def pos_p_t(t): return amp * np.sin(pul_test * t)
+    def vit_p_t(t): return amp * pul_test * np.cos(pul_test * t)
+    def pos_b_t(t, t_in, v, h): return -0.5 * g * (t - t_in)**2 + v * (t - t_in) + h
+    def vit_b_t(t, t_in, v): return -g * (t - t_in) + v
+    def diff_t(t, t_in, v, h): return pos_b_t(t, t_in, v, h) - pos_p_t(t)
+    def tf_vit_t(t_c, v_av): return -mu * (v_av - vit_p_t(t_c)) + vit_p_t(t_c)
+
+    t_fin_test = 0.8
+    t_decol_k, v_decol_k, pos_decol_k = 0.0, 0.0, h0
+    t_att_prev = 0.0
+    k = 0
+    vitesses_regime = []
+
+    while t_att_prev < t_fin_test and k < 150:
+        t = t_decol_k
+        n = 0
+        while t < t_fin_test and pos_b_t(t, t_decol_k, v_decol_k, pos_decol_k) >= pos_p_t(t):
+            t += dt_test
+            n += 1
+        if n == 0 or t > t_fin_test:
+            break
+        b_inf, b_sup = t - dt_test, t
+        delta = abs(b_inf - b_sup)
+        mil = (b_inf + b_sup) / 2
+        while delta > eps:
+            mil = (b_inf + b_sup) / 2
+            if diff_t(b_inf, t_decol_k, v_decol_k, pos_decol_k) * diff_t(mil, t_decol_k, v_decol_k, pos_decol_k) > 0:
+                b_inf = mil
+            else:
+                b_sup = mil
+            delta = abs(b_inf - b_sup)
+        t_choc = mil
+        v_avant = vit_b_t(t_choc, t_decol_k, v_decol_k)
+
+        if t_choc - t_att_prev < 1e-2 and k > 0:
+            arg = g / (amp * pul_test**2)
+            if arg > 1:
+                break
+            t_deco_new = mt.asin(arg) / pul_test
+            while t_deco_new < t_choc:
+                t_deco_new += 2 * mt.pi / pul_test
+            t_decol_k = t_deco_new
+            v_decol_k = vit_p_t(t_decol_k)
+            pos_decol_k = pos_p_t(t_decol_k)
+        else:
+            v_apres = tf_vit_t(t_choc, v_avant)
+            if t_choc > t_fin_test * 0.5:   # ne garder que le régime établi
+                vitesses_regime.append(abs(v_apres))
+            t_decol_k = t_choc
+            v_decol_k = v_apres
+            pos_decol_k = pos_b_t(t_choc, t_decol_k if False else t_choc, v_avant, 0) if False else pos_p_t(t_choc)
+            t_att_prev = t_choc
+            k += 1
+
+    for vv in vitesses_regime:
+        bif_freq.append(f_hz)
+        bif_vitesse.append(vv)
+
+plt.figure(figsize=(11, 4.5))
+plt.scatter(bif_freq, bif_vitesse, s=2, color="#2ca02c", alpha=0.6)
+plt.xlabel("Fréquence d'excitation du plateau (Hz)")
+plt.ylabel("Vitesse de la bille au choc, régime établi (m/s)")
+plt.title("Diagramme de bifurcation")
+plt.tight_layout()
+plt.show()
